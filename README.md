@@ -4,6 +4,18 @@ WCAVA is a cava-style audio spectrum visualizer for the Windows terminal. It cap
 
 Run `wcava.exe` in a terminal, play some audio, and press `q` to quit.
 
+## Install
+
+Download `wcava-x86_64-pc-windows-msvc.zip` from the [latest release](https://github.com/JohnyOhnedev/WCAVA/releases/latest), extract `wcava.exe`, and run it in Windows Terminal.
+
+Winget:
+
+```powershell
+winget install JohnyOhnedev.WCAVA
+```
+
+The winget manifest is pending review in [microsoft/winget-pkgs PR #507926](https://github.com/microsoft/winget-pkgs/pull/507926). If the package is not available yet, use the release zip above.
+
 ## Requirements
 
 - **Windows:** Windows 10 version 1607 or later (64-bit), or Windows 11. This is the minimum target. Development and runtime checks used Windows 11.
@@ -115,7 +127,7 @@ The terminal is restored on normal exit, on `q` / `Ctrl+C`, and on panic. A RAII
 
 ## Stretch goals and packaging
 
-These items from the original brief are not implemented: per-app capture (process loopback), now-playing media title, and mirrored/waveform display modes. The packaging notes below are included as a starting point; WCAVA is not yet published to winget or Scoop.
+These items from the original brief are not implemented: per-app capture (process loopback), now-playing media title, and mirrored/waveform display modes. WCAVA is published as a GitHub release, and the first winget manifest is pending review. Scoop is not set up yet; the notes below describe how to add it.
 
 ### Scoop
 
@@ -151,13 +163,13 @@ These items from the original brief are not implemented: per-app capture (proces
 
 ### winget
 
-1. Publish the same release zip on GitHub. `wingetcreate` needs a public direct URL to a zip containing `wcava.exe`.
-2. Install the manifest tool: `winget install Microsoft.WingetCreate`.
-3. Generate manifests, for example `wingetcreate new <zip-url>`. Use package identifier `JohnyOhnedev.WCAVA`, publisher `JohnyOhnedev`, license MIT, and `wcava.exe` as the portable command.
-4. Submit the generated manifests to the `microsoft/winget-pkgs` repository as a pull request (the tool offers `wingetcreate submit`).
-5. After the package is accepted, install with `winget install JohnyOhnedev.WCAVA`.
+The package identifier is `JohnyOhnedev.WCAVA`. After the first manifest is accepted, install it with `winget install JohnyOhnedev.WCAVA`.
 
-For later releases, use `wingetcreate update JohnyOhnedev.WCAVA --version <version> --urls <zip-url>` and submit the update.
+For future releases:
+
+1. Publish a GitHub release with `wcava-x86_64-pc-windows-msvc.zip`.
+2. Install or update the manifest tool with `winget install Microsoft.WingetCreate`.
+3. Run `wingetcreate update JohnyOhnedev.WCAVA --version <version> --urls <zip-url>` and submit the generated update.
 
 ## Project layout
 
