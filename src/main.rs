@@ -271,6 +271,10 @@ fn event_loop(
                         channels,
                     }) => {
                         dsp.set_sample_rate(sample_rate);
+                        // A new stream may reuse the previous sample rate (for
+                        // example, two 48 kHz output devices), so clear the ring
+                        // explicitly instead of relying on set_sample_rate.
+                        dsp.clear_ring();
                         link = LinkState::Live { sample_rate };
                         last_audio = Instant::now();
                         notice = Some(NoticeState {

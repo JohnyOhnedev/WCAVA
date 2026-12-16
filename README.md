@@ -102,7 +102,7 @@ WCAVA uses one worker thread for audio capture and the main thread for input, DS
 - **`src/config.rs`** parses CLI flags, loads the optional TOML file, merges values (CLI wins), validates ranges and themes, and defines the built-in and custom gradients.
 - **`src/main.rs`** runs the event loop, handles keys and resizes, drains capture messages, and drives the DSP at the target FPS. If no audio packet arrives for 150 ms, it pushes zeros into the ring at the real-time rate so the bars decay during system silence instead of freezing on the last sound.
 
-The terminal is restored on normal exit, on `q` / `Ctrl+C`, and on panic. A RAII guard handles normal returns and unwinding, and a panic hook restores the terminal before the panic message is printed. The release profile keeps unwinding enabled for this reason.
+The terminal is restored on normal exit, on `q` / `Ctrl+C`, and when the main thread panics. A RAII guard handles normal returns and unwinding, the original console mode (including whether VT processing was already enabled) is put back, and a panic hook restores the terminal before a main-thread panic message is printed. A panic on the capture thread leaves the UI running; the dropped stream is reported in the footer. The release profile keeps unwinding enabled for this reason.
 
 ## Capture and format notes
 
@@ -110,8 +110,8 @@ The terminal is restored on normal exit, on `q` / `Ctrl+C`, and on panic. A RAII
 - It uses shared-mode loopback with the device's mix format, so other apps can keep playing normally.
 - Supported mix formats: 32-bit or 64-bit IEEE float, and 8, 16, 24, or 32-bit PCM. Unusual layouts with extra frame padding are fine; the extra bytes are skipped.
 - WASAPI loopback often sends no packets at all during digital silence. The 150 ms timer in `src/main.rs` covers that case. When packets of zeros do arrive, they also decay the bars.
-- Changing the default output while WCAVA runs triggers a reattach to the new default device. The sample rate, channel count, and format are read again.
-- **Threads and exit:** `q` or `Ctrl+C` stops the capture thread and joins it before the alternate screen is left. If a panic occurs, the panic hook restores the terminal first.
+- Changing the default output while WCAVA runs triggers a reattach to the new default device. The sample rate, channel count, and format are read again, and buffered audio from the previous device is discarded.
+- **Threads and exit:** `q` or `Ctrl+C` stops the capture thread and joins it before the alternate screen is left. A main-thread panic restores the terminal first; a capture-thread panic is shown as an error notice and does not tear down the UI.
 
 ## Troubleshooting
 
@@ -136,13 +136,13 @@ These items from the original brief are not implemented: per-app capture (proces
 
    ```json
    {
-     "version": "0.1.0",
+     "version": "0.1.1",
      "description": "Windows system-audio terminal spectrum visualizer",
      "homepage": "https://github.com/JohnyOhnedev/WCAVA",
      "license": "MIT",
      "architecture": {
        "64bit": {
-         "url": "https://github.com/JohnyOhnedev/WCAVA/releases/download/v0.1.0/wcava-x86_64-pc-windows-msvc.zip",
+         "url": "https://github.com/JohnyOhnedev/WCAVA/releases/download/v0.1.1/wcava-x86_64-pc-windows-msvc.zip",
          "hash": "<sha256-of-the-zip>"
        }
      },

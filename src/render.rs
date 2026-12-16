@@ -7,7 +7,7 @@
 use std::fmt::Write as _;
 use std::io::{self, Write as _};
 use std::panic;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crossterm::cursor::{Hide, Show};
 use crossterm::execute;
@@ -69,6 +69,9 @@ const COLOR_NOTICE_ERROR: Rgb = Rgb {
 
 /// `true` while this process owns the alternate screen and raw mode.
 static TERMINAL_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The console output mode from before WCAVA enabled VT processing.
+static SAVED_CONSOLE_MODE: AtomicU32 = AtomicU32::new(0);
+static CONSOLE_MODE_SAVED: AtomicBool = AtomicBool::new(false);
 
 /// Enable ANSI escape processing on the output console, including legacy conhost.
 fn enable_virtual_terminal() -> Result<(), String> {
@@ -80,34 +83,66 @@ fn enable_virtual_terminal() -> Result<(), String> {
             "WCAVA must run in an interactive Windows console; could not read the console mode: {err}"
         )
     })?;
+
+    // Remember the mode before trying to change it, so every failure path after
+    // this point can restore the console.
+    SAVED_CONSOLE_MODE.store(mode.0, Ordering::SeqCst);
+    CONSOLE_MODE_SAVED.store(true, Ordering::SeqCst);
+
     let wanted = CONSOLE_MODE(mode.0 | ENABLE_VIRTUAL_TERMINAL_PROCESSING.0);
-    unsafe { SetConsoleMode(handle, wanted) }.map_err(|err| {
-        format!(
-            "Could not enable virtual terminal processing: {err}. Use Windows Terminal or a current Windows 10/11 console."
-        )
-    })?;
+    if wanted.0 != mode.0 {
+        unsafe { SetConsoleMode(handle, wanted) }.map_err(|err| {
+            format!(
+                "Could not enable virtual terminal processing: {err}. Use Windows Terminal or a current Windows 10/11 console."
+            )
+        })?;
+    }
     Ok(())
 }
 
-/// Restore cursor, colors, alternate screen, and cooked mode. Safe to call more
-/// than once; only the first call while active writes anything.
-pub fn restore_terminal() {
-    if !TERMINAL_ACTIVE.swap(false, Ordering::SeqCst) {
-        return;
+/// Put back the console output mode that was active before WCAVA started.
+/// Console modes belong to the screen buffer, not the process, so a console
+/// left with VT processing enabled keeps interpreting escape sequences printed
+/// by commands that run after WCAVA exits.
+fn restore_console_mode() {
+    if CONSOLE_MODE_SAVED.swap(false, Ordering::SeqCst) {
+        if let Ok(handle) = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) } {
+            let mode = CONSOLE_MODE(SAVED_CONSOLE_MODE.load(Ordering::SeqCst));
+            let _ = unsafe { SetConsoleMode(handle, mode) };
+        }
     }
-    let mut out = io::stdout();
-    let _ = execute!(out, ResetColor, Show, LeaveAlternateScreen);
-    let _ = out.flush();
-    let _ = disable_raw_mode();
+}
+
+/// Restore cursor, colors, alternate screen, raw mode, and the original console
+/// mode. Safe to call more than once; only the first call writes anything.
+pub fn restore_terminal() {
+    // Leave the alternate screen while VT processing is still enabled, then put
+    // the original console mode back. Without the second step, a console that
+    // did not have VT processing enabled before WCAVA would keep it enabled
+    // after exit, and batch files that followed would interpret ANSI codes.
+    if TERMINAL_ACTIVE.swap(false, Ordering::SeqCst) {
+        let mut out = io::stdout();
+        let _ = execute!(out, ResetColor, Show, LeaveAlternateScreen);
+        let _ = out.flush();
+        let _ = disable_raw_mode();
+    }
+    restore_console_mode();
 }
 
 /// Restore the terminal before the default panic message is printed. The default
 /// hook still runs, so the panic text and location remain visible.
+///
+/// Only a panic on the main thread tears down the UI. The capture thread is
+/// allowed to die on its own: the event loop notices the dropped channel and
+/// shows an error notice while the terminal stays usable.
 pub fn install_panic_hook() {
+    let main_thread = std::thread::current().id();
     let previous = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
-        restore_terminal();
-        eprintln!();
+        if std::thread::current().id() == main_thread {
+            restore_terminal();
+            eprintln!();
+        }
         previous(info);
     }));
 }
@@ -120,8 +155,19 @@ pub struct TerminalGuard {
 
 impl TerminalGuard {
     pub fn enter() -> Result<Self, String> {
-        enable_virtual_terminal()?;
-        enable_raw_mode().map_err(|err| format!("Could not enable raw terminal mode: {err}"))?;
+        if let Err(err) = enable_virtual_terminal() {
+            restore_console_mode();
+            return Err(err);
+        }
+        if let Err(err) = enable_raw_mode() {
+            // The alternate screen was not entered yet; only undo the console
+            // mode change. A panic hook would do the same through
+            // `restore_terminal` because `TERMINAL_ACTIVE` is still false.
+            restore_console_mode();
+            return Err(format!("Could not enable raw terminal mode: {err}"));
+        }
+        // Raw mode is on now, so cleanup must disable it and leave the alternate
+        // screen even if the next command fails.
         TERMINAL_ACTIVE.store(true, Ordering::SeqCst);
 
         let mut out = io::stdout();
