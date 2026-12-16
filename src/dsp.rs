@@ -97,7 +97,9 @@ impl Dsp {
         let fft = planner.plan_fft_forward(FFT_SIZE);
         let scratch_len = fft.get_inplace_scratch_len();
 
-        // Periodic Hann window. A small DC-removal step happens per frame.
+        // Symmetric Hann window. A small DC-removal step happens per frame.
+        // Normalization uses the actual window sum, so the form only affects
+        // leakage, not the displayed level.
         let mut window = vec![0.0_f32; FFT_SIZE];
         let mut window_sum = 0.0_f32;
         let denominator = (FFT_SIZE - 1) as f32;

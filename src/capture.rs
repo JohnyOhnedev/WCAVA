@@ -148,13 +148,19 @@ fn run(tx: Sender<CaptureEvent>, stop: Arc<AtomicBool>) {
             if last_device_check.elapsed() >= DEVICE_CHECK_INTERVAL {
                 last_device_check = Instant::now();
                 match current_device_id(&enumerator) {
-                    Ok(current_id) if current_id != device_id => {
+                    Ok(Some(current_id))
+                        if device_id
+                            .as_deref()
+                            .is_some_and(|opened_id| opened_id != current_id) =>
+                    {
                         device_changed = true;
                         break;
                     }
                     // A transient failure here (for example, in the middle of a
                     // device switch) is ignored. The next check or the stream
-                    // read error will trigger a reconnect.
+                    // read error will trigger a reconnect. If either ID could
+                    // not be read, do not guess: a synthetic fallback would
+                    // compare unequal forever and reconnect in a loop.
                     _ => {}
                 }
             }
@@ -199,21 +205,24 @@ fn run(tx: Sender<CaptureEvent>, stop: Arc<AtomicBool>) {
     }
 }
 
-fn open_default_device(enumerator: &DeviceEnumerator) -> Result<(Device, String, String), String> {
+fn open_default_device(
+    enumerator: &DeviceEnumerator,
+) -> Result<(Device, Option<String>, String), String> {
     let device = enumerator
         .get_default_device(Direction::Render)
         .map_err(|err| format!("No audio output device is available ({err})."))?;
     let name = device
         .get_friendlyname()
         .unwrap_or_else(|_| "Default output device".to_string());
-    let id = device.get_id().unwrap_or_else(|_| format!("name:{name}"));
+    // A missing ID is kept as `None` rather than replaced with the name. The
+    // poll below only acts when both the opened and current IDs are known.
+    let id = device.get_id().ok();
     Ok((device, id, name))
 }
 
-fn current_device_id(enumerator: &DeviceEnumerator) -> Result<String, wasapi::WasapiError> {
+fn current_device_id(enumerator: &DeviceEnumerator) -> Result<Option<String>, wasapi::WasapiError> {
     let device = enumerator.get_default_device(Direction::Render)?;
-    let name = device.get_friendlyname().unwrap_or_default();
-    Ok(device.get_id().unwrap_or_else(|_| format!("name:{name}")))
+    Ok(device.get_id().ok())
 }
 
 /// Sleep in small slices so a long reconnect backoff still exits promptly.

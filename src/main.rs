@@ -13,6 +13,7 @@ mod config;
 mod dsp;
 mod render;
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -47,6 +48,10 @@ struct UiState {
     theme_idx: usize,
     layouts: Vec<(usize, usize)>,
     layout_idx: usize,
+    /// Keys whose press has been handled but whose release has not arrived.
+    /// crossterm's Windows backend reports auto-repeat as another press, so
+    /// this is what stops held one-shot keys from acting repeatedly.
+    keys_down: HashSet<KeyCode>,
 }
 
 impl UiState {
@@ -65,6 +70,7 @@ impl UiState {
             theme_idx,
             layouts,
             layout_idx: 0,
+            keys_down: HashSet::new(),
         }
     }
 
@@ -84,11 +90,23 @@ fn step_sensitivity(current: f32, delta: f32) -> f32 {
         / 100.0
 }
 
+fn key_guard(code: KeyCode) -> KeyCode {
+    // Letter case can differ between a press and its release (for example when
+    // Shift is let go first), so track letters in lowercase.
+    match code {
+        KeyCode::Char(c) => KeyCode::Char(c.to_ascii_lowercase()),
+        other => other,
+    }
+}
+
 fn handle_key(key: KeyEvent, ui: &mut UiState, theme_count: usize) -> KeyAction {
-    // Windows reports presses, repeats, and releases. Releases never act.
-    // Held arrow keys may repeat (useful for fast adjustments), but one-shot
-    // keys (Space, b) ignore repeats so they do not toggle many times.
+    // Releases only clear the pressed state. Holding an arrow key sends
+    // repeated presses (useful for fast adjustments), and holding Space or `b`
+    // does too; the set of keys currently down makes those one-shot actions
+    // fire once per physical press. crossterm's Windows backend never emits
+    // `Repeat`, so the set is the actual guard there.
     if key.kind == KeyEventKind::Release {
+        ui.keys_down.remove(&key_guard(key.code));
         return KeyAction::None;
     }
     let repeat = key.kind == KeyEventKind::Repeat;
@@ -113,11 +131,17 @@ fn handle_key(key: KeyEvent, ui: &mut UiState, theme_count: usize) -> KeyAction 
             ui.theme_idx = (ui.theme_idx + 1) % theme_count;
             KeyAction::None
         }
-        KeyCode::Char(' ') if !ctrl && !repeat => {
+        KeyCode::Char(' ') if !ctrl => {
+            if repeat || !ui.keys_down.insert(key_guard(key.code)) {
+                return KeyAction::None;
+            }
             ui.paused = !ui.paused;
             KeyAction::TogglePause
         }
-        KeyCode::Char('b') | KeyCode::Char('B') if !ctrl && !repeat => {
+        KeyCode::Char('b') | KeyCode::Char('B') if !ctrl => {
+            if repeat || !ui.keys_down.insert(key_guard(key.code)) {
+                return KeyAction::None;
+            }
             if !ui.layouts.is_empty() {
                 ui.layout_idx = (ui.layout_idx + 1) % ui.layouts.len();
             }
@@ -130,6 +154,12 @@ fn handle_key(key: KeyEvent, ui: &mut UiState, theme_count: usize) -> KeyAction 
 fn handle_event(event: Event, ui: &mut UiState, theme_count: usize) -> KeyAction {
     match event {
         Event::Key(key) => handle_key(key, ui, theme_count),
+        // A key released while the window was unfocused never reaches us.
+        // Clear the pressed set so the next press is not mistaken for a repeat.
+        Event::FocusLost => {
+            ui.keys_down.clear();
+            KeyAction::None
+        }
         // The next frame queries the terminal size directly, so resize events
         // need no extra state. Other events (focus, mouse) are ignored.
         _ => KeyAction::None,
@@ -304,7 +334,7 @@ fn event_loop(
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
                         capture_connected = false;
-                        link = LinkState::Reconnecting;
+                        link = LinkState::Stopped;
                         notice = Some(NoticeState {
                             style: NoticeStyle::Error,
                             text: "Audio capture stopped unexpectedly. Press q to quit."
@@ -370,4 +400,92 @@ fn event_loop(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_ui() -> UiState {
+        UiState {
+            paused: false,
+            sensitivity: 1.0,
+            theme_idx: 0,
+            layouts: vec![(1, 1), (2, 1), (1, 0)],
+            layout_idx: 0,
+            keys_down: HashSet::new(),
+        }
+    }
+
+    fn press(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn release(code: KeyCode) -> KeyEvent {
+        KeyEvent::new_with_kind(code, KeyModifiers::NONE, KeyEventKind::Release)
+    }
+
+    #[test]
+    fn held_space_toggles_once_until_release() {
+        let mut ui = test_ui();
+        let space = KeyCode::Char(' ');
+
+        // An auto-repeat arrives as another press with no release in between.
+        assert_eq!(handle_key(press(space), &mut ui, 0), KeyAction::TogglePause);
+        assert_eq!(handle_key(press(space), &mut ui, 0), KeyAction::None);
+        assert!(ui.paused);
+
+        handle_key(release(space), &mut ui, 0);
+        assert_eq!(handle_key(press(space), &mut ui, 0), KeyAction::TogglePause);
+        assert!(!ui.paused);
+    }
+
+    #[test]
+    fn held_b_cycles_layout_once_until_release() {
+        let mut ui = test_ui();
+        let b = KeyCode::Char('b');
+
+        handle_key(press(b), &mut ui, 0);
+        handle_key(press(b), &mut ui, 0);
+        assert_eq!(ui.layout_idx, 1);
+
+        handle_key(release(b), &mut ui, 0);
+        handle_key(press(b), &mut ui, 0);
+        assert_eq!(ui.layout_idx, 2);
+    }
+
+    #[test]
+    fn shifted_letter_release_clears_the_guard() {
+        let mut ui = test_ui();
+
+        handle_key(press(KeyCode::Char('B')), &mut ui, 0);
+        assert_eq!(ui.layout_idx, 1);
+        // Shift may be released before the letter, changing the reported case.
+        handle_key(release(KeyCode::Char('b')), &mut ui, 0);
+        handle_key(press(KeyCode::Char('b')), &mut ui, 0);
+        assert_eq!(ui.layout_idx, 2);
+    }
+
+    #[test]
+    fn held_arrow_still_repeats() {
+        let mut ui = test_ui();
+
+        for _ in 0..3 {
+            handle_key(press(KeyCode::Up), &mut ui, 0);
+        }
+        assert!((ui.sensitivity - 1.15).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn focus_loss_clears_the_pressed_set() {
+        let mut ui = test_ui();
+        handle_key(press(KeyCode::Char(' ')), &mut ui, 0);
+        assert_eq!(handle_event(Event::FocusLost, &mut ui, 0), KeyAction::None);
+        assert!(ui.keys_down.is_empty());
+        // The next press works even though its release was never delivered.
+        assert_eq!(
+            handle_key(press(KeyCode::Char(' ')), &mut ui, 0),
+            KeyAction::TogglePause
+        );
+    }
 }

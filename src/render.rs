@@ -46,6 +46,11 @@ const COLOR_RECONNECTING: Rgb = Rgb {
     g: 176,
     b: 84,
 };
+const COLOR_STOPPED: Rgb = Rgb {
+    r: 255,
+    g: 115,
+    b: 115,
+};
 const COLOR_STARTING: Rgb = Rgb {
     r: 140,
     g: 150,
@@ -212,6 +217,7 @@ pub enum LinkState {
     Starting,
     Live { sample_rate: u32 },
     Reconnecting,
+    Stopped,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -379,6 +385,7 @@ impl Renderer {
             match params.link {
                 LinkState::Starting => ("STARTING".to_string(), COLOR_STARTING),
                 LinkState::Reconnecting => ("RECONNECTING".to_string(), COLOR_RECONNECTING),
+                LinkState::Stopped => ("STOPPED".to_string(), COLOR_STOPPED),
                 LinkState::Live { sample_rate } => {
                     (format!("LIVE {}", format_khz(sample_rate)), COLOR_LIVE)
                 }

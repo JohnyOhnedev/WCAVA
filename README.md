@@ -57,7 +57,7 @@ CLI flags override values from the config file. Run `wcava.exe --help` for the s
 | `Space` | Pause or resume. While paused, the bars freeze and incoming audio is discarded. |
 | `b` | Cycle bar layout: the configured layout first, then 1-cell bars with 1-cell gaps, 2-cell bars with 1-cell gaps, and solid 1-cell bars with no gap. |
 
-The top row shows the theme, sensitivity, actual bar count, layout, and capture state (`LIVE 48 kHz`, `PAUSED`, `RECONNECTING`, or `STARTING`). The bottom row shows the controls, or a capture message when something needs attention. In a narrow window, header items that do not fit are dropped whole and long footer text is shortened with `…`.
+The top row shows the theme, sensitivity, actual bar count, layout, and capture state (`LIVE 48 kHz`, `PAUSED`, `RECONNECTING`, `STOPPED`, or `STARTING`). The bottom row shows the controls, or a capture message when something needs attention. In a narrow window, header items that do not fit are dropped whole and long footer text is shortened with `…`. When the terminal has fewer than 6 rows or fewer than 36 columns, both chrome rows are hidden and the bars use the full height.
 
 ## Configuration
 
@@ -96,13 +96,13 @@ Invalid values, bad colors, unknown keys, and unknown theme names stop startup w
 
 WCAVA uses one worker thread for audio capture and the main thread for input, DSP, and rendering. The two sides communicate through an `mpsc` channel, so a slow redraw never blocks WASAPI.
 
-- **`src/capture.rs`** opens the default render endpoint in shared-mode WASAPI loopback and reads its mix format instead of assuming a format. It converts 32/64-bit float or 8/16/24/32-bit PCM at any channel count and sample rate to mono `f32`. It checks the default output device ID every 500 ms and rebuilds the stream when the default changes, for example when headphones are plugged in. A lost stream or missing device is retried with a 250 ms to 2 s backoff. The UI shows `RECONNECTING` and keeps running.
+- **`src/capture.rs`** opens the default render endpoint in shared-mode WASAPI loopback and reads its mix format instead of assuming a format. It converts 32/64-bit float or 8/16/24/32-bit PCM at any channel count and sample rate to mono `f32`. It checks the default output device ID every 500 ms and rebuilds the stream when the default changes, for example when headphones are plugged in. A lost stream or missing device is retried with a 250 ms to 2 s backoff. The UI shows `RECONNECTING` and keeps running. If the capture thread itself exits, the header switches to `STOPPED`.
 - **`src/dsp.rs`** keeps the most recent 4096 mono samples in a ring buffer. Each frame removes DC, applies a Hann window, and runs a 4096-point FFT with `rustfft`. Bins are grouped into log-spaced bands from `freq_min` to `freq_max`. Band magnitudes become dB values, are mapped against an automatically tracked peak (fast follow for louder audio, slow release, and a silence gate), blurred lightly with neighbors, and then smoothed with a fast attack and a gravity fall-off. The dB mapping and automatic gain let quiet and loud music both fill the display.
 - **`src/render.rs`** owns the terminal session: virtual terminal processing, raw mode, alternate screen, hidden cursor, and cleanup. It enables virtual terminal processing through the Win32 console API for legacy consoles. It builds each whole frame in one buffer and writes it with one `write_all` and one flush. Bars use the Unicode blocks `▁▂▃▄▅▆▇█` for eighth-cell resolution and a vertical truecolor gradient. A resize clears and redraws the screen; the bar count adapts to the width.
 - **`src/config.rs`** parses CLI flags, loads the optional TOML file, merges values (CLI wins), validates ranges and themes, and defines the built-in and custom gradients.
 - **`src/main.rs`** runs the event loop, handles keys and resizes, drains capture messages, and drives the DSP at the target FPS. If no audio packet arrives for 150 ms, it pushes zeros into the ring at the real-time rate so the bars decay during system silence instead of freezing on the last sound.
 
-The terminal is restored on normal exit, on `q` / `Ctrl+C`, and when the main thread panics. A RAII guard handles normal returns and unwinding, the original console mode (including whether VT processing was already enabled) is put back, and a panic hook restores the terminal before a main-thread panic message is printed. A panic on the capture thread leaves the UI running; the dropped stream is reported in the footer. The release profile keeps unwinding enabled for this reason.
+The terminal is restored on normal exit, on `q` / `Ctrl+C`, and when the main thread panics. A RAII guard handles normal returns and unwinding, the original console mode (including whether VT processing was already enabled) is put back, and a panic hook restores the terminal before a main-thread panic message is printed. A panic on the capture thread leaves the UI running; the header shows `STOPPED` and the footer reports the dropped stream. The release profile keeps unwinding enabled for this reason.
 
 ## Capture and format notes
 
@@ -111,7 +111,7 @@ The terminal is restored on normal exit, on `q` / `Ctrl+C`, and when the main th
 - Supported mix formats: 32-bit or 64-bit IEEE float, and 8, 16, 24, or 32-bit PCM. Unusual layouts with extra frame padding are fine; the extra bytes are skipped.
 - WASAPI loopback often sends no packets at all during digital silence. The 150 ms timer in `src/main.rs` covers that case. When packets of zeros do arrive, they also decay the bars.
 - Changing the default output while WCAVA runs triggers a reattach to the new default device. The sample rate, channel count, and format are read again, and buffered audio from the previous device is discarded.
-- **Threads and exit:** `q` or `Ctrl+C` stops the capture thread and joins it before the alternate screen is left. A main-thread panic restores the terminal first; a capture-thread panic is shown as an error notice and does not tear down the UI.
+- **Threads and exit:** `q` or `Ctrl+C` stops the capture thread and joins it before the alternate screen is left. A main-thread panic restores the terminal first; a capture-thread panic shows `STOPPED` and an error notice, and does not tear down the UI.
 
 ## Troubleshooting
 
@@ -136,13 +136,13 @@ These items from the original brief are not implemented: per-app capture (proces
 
    ```json
    {
-     "version": "0.1.1",
+     "version": "0.1.2",
      "description": "Windows system-audio terminal spectrum visualizer",
      "homepage": "https://github.com/JohnyOhnedev/WCAVA",
      "license": "MIT",
      "architecture": {
        "64bit": {
-         "url": "https://github.com/JohnyOhnedev/WCAVA/releases/download/v0.1.1/wcava-x86_64-pc-windows-msvc.zip",
+         "url": "https://github.com/JohnyOhnedev/WCAVA/releases/download/v0.1.2/wcava-x86_64-pc-windows-msvc.zip",
          "hash": "<sha256-of-the-zip>"
        }
      },
