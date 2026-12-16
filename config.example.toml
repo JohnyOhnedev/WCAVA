@@ -1,0 +1,36 @@
+# WCAVA example configuration.
+#
+# Copy this file to:
+#   %APPDATA%\winviz\config.toml
+#
+# Every key is optional. Missing keys use the defaults shown here.
+# CLI flags (--fps, --bars, --theme) override this file.
+
+# Target refresh rate, 10-144.
+fps = 60
+
+# Maximum number of bars. Omit this key to fit the terminal width automatically.
+# When set, WCAVA uses at most this many bars and uses fewer in a narrow terminal.
+# bars = 96
+
+# Built-in themes: "neon", "aurora", "sunset", "fire", "ice".
+# Use "custom" after setting gradient below.
+theme = "neon"
+
+# Optional custom gradient from the bottom to the top of the bars.
+# 1-8 colors, each in #RRGGBB form. This adds a "custom" theme.
+# gradient = ["#00E5FF", "#7A5CFF", "#FF2BD6"]
+
+# Sensitivity, 0.40-2.00. Higher values show more of the quiet detail.
+sensitivity = 1.0
+
+# Bar fall speed in full bar heights per second, 0.05-20.0.
+gravity = 1.4
+
+# Displayed frequency range in Hz. freq_max must be greater than freq_min.
+freq_min = 50.0
+freq_max = 16000.0
+
+# Cells per bar (1-4) and cells between bars (0-4).
+bar_width = 1
+bar_gap = 1

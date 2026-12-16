@@ -1,0 +1,9 @@
+# Rust build output
+/target/
+
+# Freebuff Desktop project metadata
+/.freebuff/
+
+# Local build and packaging output
+/dist/
+*.pdb
