@@ -26,7 +26,7 @@ use config::{Cli, Config, Theme};
 use dsp::Dsp;
 use render::{
     FrameParams, LinkState, Notice, NoticeStyle, Renderer, TerminalGuard, fit_bar_count,
-    terminal_size,
+    format_khz, terminal_size,
 };
 
 const SENSITIVITY_STEP: f32 = 0.05;
@@ -276,7 +276,8 @@ fn event_loop(
                         notice = Some(NoticeState {
                             style: NoticeStyle::Info,
                             text: format!(
-                                "Listening to {device_name} ({sample_rate} Hz, {channels} ch)"
+                                "{device_name} · {} · {channels} ch",
+                                format_khz(sample_rate)
                             ),
                             expires_at: Some(Instant::now() + INFO_NOTICE_LIFETIME),
                         });

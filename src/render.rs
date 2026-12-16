@@ -25,7 +25,11 @@ use crate::config::{Rgb, Theme};
 /// Unicode lower blocks, indexed by the number of filled eighths (1..=7).
 const PARTIAL_BLOCKS: [char; 7] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇'];
 const FULL_BLOCK: char = '█';
-const HELP_TEXT: &str = " q quit  ↑↓ sensitivity  ←→ theme  Space pause  b bars";
+/// Help text is kept to 47 cells so it fits completely in a 50-column window.
+const HELP_TEXT: &str = " q quit  ↑↓ sens  ←→ theme  Space pause  b bars";
+/// Reserve enough room for the longest usual status ("LIVE 44.1 kHz", 13 cells)
+/// so the left-hand header items do not jump when pause or link state changes.
+const STATUS_RESERVE: usize = 13;
 
 const COLOR_LIVE: Rgb = Rgb {
     r: 96,
@@ -233,6 +237,9 @@ impl Renderer {
         self.buffer.push_str("\x1b[H");
 
         if show_chrome {
+            // Clear the row before drawing it. Erasing after drawing would wipe
+            // the last character whenever a row fills the final column.
+            self.buffer.push_str("\x1b[K");
             self.push_header(cols, params);
             self.buffer.push_str("\r\n");
         }
@@ -251,6 +258,8 @@ impl Renderer {
         }
 
         for row in 0..bar_rows {
+            // Cursor is at column 0 here; erase the old row before redrawing.
+            self.buffer.push_str("\x1b[K");
             let from_bottom = bar_rows - 1 - row;
             // Vertical gradient: 0 at the bottom of the plot, 1 at the top.
             let t = if bar_rows <= 1 {
@@ -293,14 +302,14 @@ impl Renderer {
                 }
             }
 
-            // Reset attributes and erase to the end of the line (clears leftovers).
-            self.buffer.push_str("\x1b[0m\x1b[K");
+            self.buffer.push_str("\x1b[0m");
             if row + 1 < bar_rows || show_chrome {
                 self.buffer.push_str("\r\n");
             }
         }
 
         if show_chrome {
+            self.buffer.push_str("\x1b[K");
             self.push_footer(cols, params);
         }
 
@@ -331,24 +340,16 @@ impl Renderer {
         };
         let status_width = status.chars().count();
 
-        let info = format!(
-            "{}  sens {:.2}x  bars {}  layout {}+{}",
-            params.theme.name,
-            params.sensitivity,
-            params.bars.len(),
-            params.bar_width.max(1),
-            params.bar_gap
-        );
-
-        // Leave room for the badge, "  " before the info, at least one space,
-        // and the right-aligned status. Truncate by characters, not bytes, so
-        // non-ASCII theme names cannot break UTF-8.
-        let available_info = cols.saturating_sub(brand_width + status_width + 3);
-        let mut shown_info: String = info.chars().take(available_info).collect();
-        while shown_info.ends_with(' ') {
-            shown_info.pop();
-        }
-        let info_width = shown_info.chars().count();
+        let items = [
+            params.theme.name.clone(),
+            format!("sens {:.2}x", params.sensitivity),
+            format!("bars {}", params.bars.len()),
+            format!("layout {}+{}", params.bar_width.max(1), params.bar_gap),
+        ];
+        let reserved_status = status_width.max(STATUS_RESERVE);
+        let available_info = cols.saturating_sub(brand_width + reserved_status + 3);
+        let shown_info = header_info(available_info, &items);
+        let info_width = shown_info.len();
 
         let accent = params
             .theme
@@ -370,13 +371,15 @@ impl Renderer {
             used += 2 + info_width;
         }
 
+        // Reserve one space before the status even if a very long sample-rate
+        // label is wider than STATUS_RESERVE.
         let padding = cols.saturating_sub(used + status_width).max(1);
         for _ in 0..padding {
             self.buffer.push(' ');
         }
         let _ = write!(
             self.buffer,
-            "\x1b[1;38;2;{};{};{}m{status}\x1b[0m\x1b[K",
+            "\x1b[1;38;2;{};{};{}m{status}\x1b[0m",
             status_color.r, status_color.g, status_color.b
         );
     }
@@ -395,24 +398,63 @@ impl Renderer {
                     color.r, color.g, color.b
                 );
                 let available = cols.saturating_sub(prefix.chars().count());
-                for ch in notice.text.chars().take(available) {
-                    // Keep the footer on one line even if a device name is odd.
-                    self.buffer.push(if ch.is_control() { ' ' } else { ch });
-                }
-                self.buffer.push_str("\x1b[0m\x1b[K");
+                // Keep the footer on one line even if a device name is odd.
+                let clean: String = notice
+                    .text
+                    .chars()
+                    .map(|ch| if ch.is_control() { ' ' } else { ch })
+                    .collect();
+                self.buffer.push_str(&fit_with_ellipsis(&clean, available));
+                self.buffer.push_str("\x1b[0m");
             }
             None => {
                 self.buffer.push_str("\x1b[2m");
-                for ch in HELP_TEXT.chars().take(cols) {
-                    self.buffer.push(ch);
-                }
-                self.buffer.push_str("\x1b[0m\x1b[K");
+                self.buffer.push_str(&fit_with_ellipsis(HELP_TEXT, cols));
+                self.buffer.push_str("\x1b[0m");
             }
         }
     }
 }
 
-fn format_khz(sample_rate: u32) -> String {
+/// Add whole header items from left to right, separated by two spaces, and stop
+/// at the first item that does not fit in `available` cells. This avoids cutting
+/// a word like "layout" down to "layo". Every built-in theme name is ASCII, so
+/// byte length equals cell width here.
+fn header_info(available: usize, items: &[String]) -> String {
+    let mut shown = String::new();
+    for item in items {
+        let extra = if shown.is_empty() {
+            item.len()
+        } else {
+            2 + item.len()
+        };
+        if shown.len() + extra > available {
+            break;
+        }
+        if !shown.is_empty() {
+            shown.push_str("  ");
+        }
+        shown.push_str(item);
+    }
+    shown
+}
+
+/// Fit `text` into `max_chars` cells. If it is too long, keep the start and
+/// replace the cut with an ellipsis, so the cut is visible and never mid-byte.
+fn fit_with_ellipsis(text: &str, max_chars: usize) -> String {
+    let count = text.chars().count();
+    if count <= max_chars {
+        return text.to_string();
+    }
+    if max_chars == 0 {
+        return String::new();
+    }
+    let mut shortened: String = text.chars().take(max_chars - 1).collect();
+    shortened.push('…');
+    shortened
+}
+
+pub fn format_khz(sample_rate: u32) -> String {
     let khz = sample_rate as f32 / 1000.0;
     if (khz - khz.round()).abs() < 0.05 {
         format!("{} kHz", khz.round() as u32)
@@ -440,5 +482,30 @@ mod tests {
         assert_eq!(format_khz(48_000), "48 kHz");
         assert_eq!(format_khz(44_100), "44.1 kHz");
         assert_eq!(format_khz(96_000), "96 kHz");
+    }
+
+    #[test]
+    fn short_text_is_kept_and_long_text_gets_an_ellipsis() {
+        assert_eq!(fit_with_ellipsis("abc", 3), "abc");
+        assert_eq!(fit_with_ellipsis("abcdef", 4), "abc…");
+        assert_eq!(fit_with_ellipsis("abcdef", 1), "…");
+        assert_eq!(fit_with_ellipsis("abcdef", 0), "");
+        // The compact help fits in 47 cells, leaving room inside a 50-cell console.
+        assert_eq!(HELP_TEXT.chars().count(), 47);
+    }
+
+    #[test]
+    fn header_items_are_dropped_whole_when_space_is_tight() {
+        let items = vec![
+            "neon".to_string(),
+            "sens 1.00x".to_string(),
+            "bars 48".to_string(),
+            "layout 1+1".to_string(),
+        ];
+        assert_eq!(header_info(27, &items), "neon  sens 1.00x  bars 48");
+        assert_eq!(header_info(25, &items), "neon  sens 1.00x  bars 48");
+        assert_eq!(header_info(24, &items), "neon  sens 1.00x");
+        assert_eq!(header_info(4, &items), "neon");
+        assert_eq!(header_info(3, &items), "");
     }
 }

@@ -45,7 +45,7 @@ CLI flags override values from the config file. Run `wcava.exe --help` for the s
 | `Space` | Pause or resume. While paused, the bars freeze and incoming audio is discarded. |
 | `b` | Cycle bar layout: the configured layout first, then 1-cell bars with 1-cell gaps, 2-cell bars with 1-cell gaps, and solid 1-cell bars with no gap. |
 
-The top row shows the theme, sensitivity, actual bar count, layout, and capture state (`LIVE`, `PAUSED`, `RECONNECTING`, or `STARTING`). The bottom row shows the controls, or a capture message when something needs attention.
+The top row shows the theme, sensitivity, actual bar count, layout, and capture state (`LIVE 48 kHz`, `PAUSED`, `RECONNECTING`, or `STARTING`). The bottom row shows the controls, or a capture message when something needs attention. In a narrow window, header items that do not fit are dropped whole and long footer text is shortened with `…`.
 
 ## Configuration
 
